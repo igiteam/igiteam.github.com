@@ -21,10 +21,6 @@
     <meta name="twitter:card" content="summary_large_image">
     <link rel="apple-touch-icon" href="https://github.githubassets.com/favicons/favicon.png" sizes="180x180">
 
-    <meta itemprop="image" content="https://opengraph.githubassets.com/f5af2a1baaa2cfcb3e75750272d03a432ccefe6bcaee8c93cfc515144aed259a/igiteam/igiteam.github.com">
-    <meta property="og:image" content="https://opengraph.githubassets.com/f5af2a1baaa2cfcb3e75750272d03a432ccefe6bcaee8c93cfc515144aed259a/igiteam/igiteam.github.com">
-    <meta name="twitter:image" content="https://opengraph.githubassets.com/f5af2a1baaa2cfcb3e75750272d03a432ccefe6bcaee8c93cfc515144aed259a/igiteam/igiteam.github.com">
-
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         * {
@@ -909,7 +905,7 @@
             return "'" + String(value).replace(/'/g, "'\\''") + "'";
         }
 
-        // Build one curl command for each real repository returned by GitHub.
+        // Build resilient curl commands for each real repository returned by GitHub.
         function buildArchiveCommands() {
             const validRepos = currentRepos.filter(repo =>
                 repo.full_name &&
@@ -921,7 +917,14 @@
                 return '# No public repositories are available to archive.';
             }
 
-            return validRepos.map(repo => {
+            const header = [
+                '# Optional: export GITHUB_TOKEN="your_token_here" before running to avoid rate limits',
+                'AUTH_HEADER=()',
+                '[ -n "$GITHUB_TOKEN" ] && AUTH_HEADER=(-H "Authorization: Bearer $GITHUB_TOKEN")',
+                ''
+            ];
+
+            const commands = validRepos.map(repo => {
                 const parts = repo.full_name.split('/');
                 if (parts.length !== 2 || !parts[0] || !parts[1]) {
                     return null;
@@ -939,8 +942,10 @@
 
                 const filename = `${repo.full_name.replace(/[^A-Za-z0-9._-]+/g, '_')}.zip`;
 
-                return `curl -L --fail --show-error -o ${shellQuote(filename)} ${shellQuote(archiveUrl)}`;
-            }).filter(Boolean).join('\n');
+                return `curl -L --fail --show-error --retry 3 --retry-delay 5 "\${AUTH_HEADER[@]}" -o ${shellQuote(filename)} ${shellQuote(archiveUrl)} || echo "FAILED: ${repo.full_name}"\nsleep 2`;
+            }).filter(Boolean);
+
+            return [...header, ...commands].join('\n');
         }
 
         // Copy the generated commands to the clipboard.
