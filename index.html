@@ -653,15 +653,19 @@
         <dialog id="archiveDialog" class="archive-dialog" aria-labelledby="archiveDialogTitle">
             <h2 id="archiveDialogTitle">Archive repositories</h2>
             <p>
-                Copy and run these commands in Terminal to download ZIP archives
-                of every loaded repository's default branch. Each archive is saved
-                in the current directory.
+                Download the <code>.sh</code> script and run <code>bash igiteam-repos-archive.sh</code>
+                in Terminal to save ZIP archives of every loaded repository's default branch
+                into the current directory without terminal paste-buffer limits.
             </p>
             <textarea id="archiveCommands" readonly rows="12"
                 aria-label="Repository archive curl commands"
                 spellcheck="false"></textarea>
             <div class="archive-dialog-status" id="archiveDialogStatus" aria-live="polite"></div>
             <div class="archive-dialog-actions">
+                <button class="btn-icon" id="downloadArchiveScriptBtn" type="button">
+                    <i class="fas fa-file-code"></i>
+                    <span>Download .sh</span>
+                </button>
                 <button class="btn-icon" id="copyArchiveCommandsBtn" type="button">
                     <i class="fas fa-copy"></i>
                     <span>Copy commands</span>
@@ -905,7 +909,7 @@
             return "'" + String(value).replace(/'/g, "'\\''") + "'";
         }
 
-        // Build resilient curl commands for each real repository returned by GitHub.
+        // Build a complete, resilient shell script for archiving all public repositories.
         function buildArchiveCommands() {
             const validRepos = currentRepos.filter(repo =>
                 repo.full_name &&
@@ -918,13 +922,15 @@
             }
 
             const header = [
-                '# Optional: export GITHUB_TOKEN="your_token_here" before running to avoid rate limits',
+                '#!/usr/bin/env bash',
+                '# Run with: bash igiteam-repos-archive.sh',
+                '# Optional: GITHUB_TOKEN="your_token_here" bash igiteam-repos-archive.sh',
                 'AUTH_HEADER=()',
                 '[ -n "$GITHUB_TOKEN" ] && AUTH_HEADER=(-H "Authorization: Bearer $GITHUB_TOKEN")',
                 ''
             ];
 
-            const commands = validRepos.map(repo => {
+            const commands = validRepos.map((repo, index) => {
                 const parts = repo.full_name.split('/');
                 if (parts.length !== 2 || !parts[0] || !parts[1]) {
                     return null;
@@ -941,11 +947,38 @@
                     `/archive/refs/heads/${encodedBranch}.zip`;
 
                 const filename = `${repo.full_name.replace(/[^A-Za-z0-9._-]+/g, '_')}.zip`;
+                const progress = `[${index + 1}/${validRepos.length}] Downloading ${repo.full_name}...`;
 
-                return `curl -L --fail --show-error --retry 3 --retry-delay 5 "\${AUTH_HEADER[@]}" -o ${shellQuote(filename)} ${shellQuote(archiveUrl)} || echo "FAILED: ${repo.full_name}"\nsleep 2`;
+                return `echo ${shellQuote(progress)}\ncurl -L --fail --show-error --retry 3 --retry-delay 5 "\${AUTH_HEADER[@]}" -o ${shellQuote(filename)} ${shellQuote(archiveUrl)} || echo "FAILED: ${repo.full_name}"\nsleep 2`;
             }).filter(Boolean);
 
-            return [...header, ...commands].join('\n');
+            return [...header, ...commands, '', 'echo "Done."'].join('\n');
+        }
+
+        // Download the generated shell script as an .sh file.
+        function downloadArchiveScript() {
+            const textarea = document.getElementById('archiveCommands');
+            const status = document.getElementById('archiveDialogStatus');
+
+            if (!textarea.value.trim() || textarea.value.startsWith('# No public repositories')) {
+                status.textContent = 'There are no archive commands to download.';
+                return;
+            }
+
+            const scriptContent = textarea.value.endsWith('\n') ? textarea.value : textarea.value + '\n';
+            const blob = new Blob([scriptContent], { type: 'text/x-shellscript;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const filename = `${GITHUB_USERNAME}-repos-archive.sh`;
+
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+            status.textContent = `Downloaded ${filename}. Run: bash ~/Downloads/${filename}`;
         }
 
         // Copy the generated commands to the clipboard.
@@ -991,6 +1024,7 @@
             const archiveReposBtn = document.getElementById('archiveReposBtn');
             const archiveDialog = document.getElementById('archiveDialog');
             const archiveCommands = document.getElementById('archiveCommands');
+            const downloadArchiveScriptBtn = document.getElementById('downloadArchiveScriptBtn');
             const copyArchiveCommandsBtn = document.getElementById('copyArchiveCommandsBtn');
             const closeArchiveDialogBtn = document.getElementById('closeArchiveDialogBtn');
             const archiveDialogStatus = document.getElementById('archiveDialogStatus');
@@ -1043,6 +1077,7 @@
                 archiveCommands.focus();
             });
 
+            downloadArchiveScriptBtn.addEventListener('click', downloadArchiveScript);
             copyArchiveCommandsBtn.addEventListener('click', copyArchiveCommands);
             closeArchiveDialogBtn.addEventListener('click', () => archiveDialog.close());
 
